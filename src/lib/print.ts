@@ -4,7 +4,7 @@ import type { OrderFull, OrderType, PaymentMethod, Settings, ShiftReport } from 
 
 // Printing via a hidden iframe + window.print() (no library).
 
-import { nativePrint } from './native';
+import { nativePrint, isDesktopApp, desktopPrint } from './native';
 
 function escapeHtml(s: string | number | null | undefined): string {
   return String(s ?? '')
@@ -18,32 +18,40 @@ const FONT_LINK =
   '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Heebo:wght@400;600;700&display=swap">';
 
 export function printHtml(body: string, css: string, lang = 'ar', title = 'MAX'): Promise<void> {
-  // inside the phone app the system print dialog is opened by the app
-  if (
-    nativePrint(
-      `<!doctype html><html lang="${lang}" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title>${FONT_LINK}<style>${css}</style></head><body>${body}</body></html>`,
-      title,
-    )
-  ) {
-    return Promise.resolve();
+  const doc = `<!doctype html><html lang="${lang}" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title>${FONT_LINK}<style>${css}</style></head><body>${body}</body></html>`;
+
+  // Desktop app (Electron): print silently to the default printer — no dialog, no printer picking.
+  // If it fails (printer off / not set up), fall back to the normal dialog so nothing is lost.
+  if (isDesktopApp()) {
+    return desktopPrint(doc).then((ok) => {
+      if (!ok) return iframePrint(doc);
+    });
   }
+
+  // Phone app: the app opens the system print sheet with this document.
+  if (nativePrint(doc, title)) return Promise.resolve();
+
+  // Plain browser: hidden iframe + window.print().
+  return iframePrint(doc);
+}
+
+/** Print a full HTML document via a hidden iframe and the browser's print dialog. */
+function iframePrint(doc: string): Promise<void> {
   return new Promise((resolve) => {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.cssText = 'position:fixed;inset-inline-end:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
     document.body.appendChild(iframe);
-    const doc = iframe.contentDocument;
+    const idoc = iframe.contentDocument;
     const win = iframe.contentWindow;
-    if (!doc || !win) {
+    if (!idoc || !win) {
       iframe.remove();
       resolve();
       return;
     }
-    doc.open();
-    doc.write(
-      `<!doctype html><html lang="${lang}" dir="rtl"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${FONT_LINK}<style>${css}</style></head><body>${body}</body></html>`,
-    );
-    doc.close();
+    idoc.open();
+    idoc.write(doc);
+    idoc.close();
 
     const cleanup = () => {
       setTimeout(() => iframe.remove(), 500);
@@ -51,8 +59,8 @@ export function printHtml(body: string, css: string, lang = 'ar', title = 'MAX')
     };
     const go = async () => {
       try {
-        await Promise.race([doc.fonts?.ready, new Promise((r) => setTimeout(r, 1200))]);
-        const images = Array.from(doc.images);
+        await Promise.race([idoc.fonts?.ready, new Promise((r) => setTimeout(r, 1200))]);
+        const images = Array.from(idoc.images);
         await Promise.race([
           Promise.all(images.map((img) => (img.complete ? Promise.resolve() : new Promise((r) => { img.onload = r; img.onerror = r; })))),
           new Promise((r) => setTimeout(r, 1500)),
@@ -66,7 +74,7 @@ export function printHtml(body: string, css: string, lang = 'ar', title = 'MAX')
       // Safari doesn't always fire afterprint
       setTimeout(cleanup, 60_000);
     };
-    if (doc.readyState === 'complete') void go();
+    if (idoc.readyState === 'complete') void go();
     else iframe.addEventListener('load', () => void go(), { once: true });
   });
 }
@@ -139,7 +147,7 @@ export function optionNames(v: unknown): string[] {
 const RECEIPT_CSS = `
 @page { size: 80mm auto; margin: 0; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 4mm 3mm 8mm; width: 80mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; font-size: 12px; line-height: 1.45; }
+body { margin: 0 auto; padding: 3mm 2mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; font-size: 12px; line-height: 1.45; }
 .c { text-align: center; }
 .logo { font-size: 30px; font-weight: 800; letter-spacing: 1px; }
 .logo span { color: #000; border-bottom: 3px solid #000; }
@@ -220,7 +228,7 @@ export function printReceipt(r: ReceiptData, ctx: Parameters<typeof receiptHtml>
 // ---------------------------------------------------------- kitchen ticket
 const KITCHEN_CSS = `
 @page { size: 80mm auto; margin: 0; }
-body { margin: 0; padding: 4mm 3mm 8mm; width: 80mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; }
+body { margin: 0 auto; padding: 3mm 2mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; }
 .num { font-size: 34px; font-weight: 800; text-align: center; }
 .meta { font-size: 16px; font-weight: 700; text-align: center; }
 .time { font-size: 13px; text-align: center; }

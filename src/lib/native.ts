@@ -9,13 +9,37 @@ interface IosHandlers {
   maxPrint?: { postMessage(m: unknown): void };
   maxSave?: { postMessage(m: unknown): void };
 }
+interface DesktopBridge {
+  app: string;
+  print(html: string, opts?: { deviceName?: string; copies?: number }): Promise<{ ok: boolean; error?: string }>;
+  listPrinters(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
+}
 
 const android = (): AndroidBridge | undefined => (window as unknown as { MaxNative?: AndroidBridge }).MaxNative;
 const ios = (): IosHandlers | undefined =>
   (window as unknown as { webkit?: { messageHandlers?: IosHandlers } }).webkit?.messageHandlers;
+const desktop = (): DesktopBridge | undefined => (window as unknown as { maxDesktop?: DesktopBridge }).maxDesktop;
 
 export function isNativeApp(): boolean {
-  return Boolean(android() || ios()?.maxPrint);
+  return Boolean(android() || ios()?.maxPrint || desktop());
+}
+
+/** Running inside the Windows / Mac desktop shell (Electron), which can print silently. */
+export function isDesktopApp(): boolean {
+  return Boolean(desktop());
+}
+
+/**
+ * Print a finished HTML document silently through the desktop app (no dialog, default printer).
+ * Resolves true if the desktop printed it, false if there is no desktop bridge or the print failed
+ * (so the caller can fall back to the normal dialog).
+ */
+export function desktopPrint(html: string): Promise<boolean> {
+  const d = desktop();
+  if (!d) return Promise.resolve(false);
+  return Promise.resolve(d.print(html))
+    .then((r) => Boolean(r && r.ok))
+    .catch(() => false);
 }
 
 /** Print a complete HTML document through the app. */

@@ -1,10 +1,61 @@
 // MAX Management — desktop shell around the web app.
 // Everything the system needs runs from the site, so updates reach the app on their own.
-const { app, BrowserWindow, Menu, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, session, ipcMain } = require('electron');
 const path = require('path');
 
 const APP_URL = 'https://maxsouqly.netlify.app';
 const APP_HOST = new URL(APP_URL).host;
+
+// ---------------------------------------------------------------- silent printing
+// The web app hands a finished HTML document (receipt / kitchen ticket) to the shell,
+// which renders it in a hidden window and prints it straight to the default printer —
+// no dialog, no printer picking. This is what makes "confirm → it just prints" work.
+async function silentPrint(html, opts = {}) {
+  const pw = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  try {
+    await pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    // let fonts (and any logo image) settle so the receipt isn't printed half-rendered
+    await pw.webContents
+      .executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true')
+      .catch(() => {});
+    await new Promise((r) => setTimeout(r, 250));
+    const result = await new Promise((resolve) => {
+      pw.webContents.print(
+        {
+          silent: true,
+          printBackground: true,
+          margins: { marginType: 'none' },
+          ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
+          ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
+        },
+        (success, reason) => resolve({ success, reason }),
+      );
+    });
+    return { ok: Boolean(result.success), error: result.success ? undefined : String(result.reason || 'print failed') };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  } finally {
+    if (!pw.isDestroyed()) pw.destroy();
+  }
+}
+
+ipcMain.handle('max:print', (_e, payload) => {
+  const { html, opts } = payload || {};
+  if (typeof html !== 'string' || html.length === 0) return { ok: false, error: 'no content' };
+  return silentPrint(html, opts || {});
+});
+
+ipcMain.handle('max:printers', async () => {
+  try {
+    const list = win ? await win.webContents.getPrintersAsync() : [];
+    return list.map((p) => ({ name: p.name, displayName: p.displayName, isDefault: p.isDefault }));
+  } catch {
+    return [];
+  }
+});
 
 // one window only: opening the app again focuses the running one
 if (!app.requestSingleInstanceLock()) {
@@ -25,6 +76,7 @@ function createWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

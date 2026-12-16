@@ -1,7 +1,7 @@
 {
   "name": "max-management",
   "productName": "MAX Management",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "MAX Management — restaurant management system",
   "author": "Souqly",
   "license": "UNLICENSED",
@@ -26,6 +26,7 @@
     },
     "files": [
       "main.js",
+      "preload.js",
       "offline.html",
       "build/icon.png"
     ],
