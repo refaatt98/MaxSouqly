@@ -37,9 +37,27 @@ export function isDesktopApp(): boolean {
 export function desktopPrint(html: string): Promise<boolean> {
   const d = desktop();
   if (!d) return Promise.resolve(false);
-  return Promise.resolve(d.print(html))
-    .then((r) => Boolean(r && r.ok))
-    .catch(() => false);
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    const finish = (v: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    // never hang: if the desktop doesn't answer at all, fall back to the dialog. This sits above the
+    // desktop's own internal timeouts (~13.5s worst case) so a slow-but-working silent print is not
+    // double-printed by the fallback.
+    const timer = setTimeout(() => finish(false), 16000);
+    Promise.resolve(d.print(html))
+      .then((r) => {
+        clearTimeout(timer);
+        finish(Boolean(r && r.ok));
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        finish(false);
+      });
+  });
 }
 
 /** Print a complete HTML document through the app. */

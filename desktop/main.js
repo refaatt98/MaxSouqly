@@ -10,35 +10,54 @@ const APP_HOST = new URL(APP_URL).host;
 // The web app hands a finished HTML document (receipt / kitchen ticket) to the shell,
 // which renders it in a hidden window and prints it straight to the default printer —
 // no dialog, no printer picking. This is what makes "confirm → it just prints" work.
+// Race a promise against a timeout so no single step can wedge the whole print.
+function withTimeout(p, ms, fallback) {
+  return Promise.race([Promise.resolve(p).catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
+}
+
 async function silentPrint(html, opts = {}) {
-  const pw = new BrowserWindow({
-    show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-  });
+  let pw = null;
   try {
-    await pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    // let fonts (and any logo image) settle so the receipt isn't printed half-rendered
-    await pw.webContents
-      .executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true')
-      .catch(() => {});
-    await new Promise((r) => setTimeout(r, 250));
-    const result = await new Promise((resolve) => {
-      pw.webContents.print(
-        {
-          silent: true,
-          printBackground: true,
-          margins: { marginType: 'none' },
-          ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
-          ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
-        },
-        (success, reason) => resolve({ success, reason }),
-      );
+    pw = new BrowserWindow({
+      show: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    return { ok: Boolean(result.success), error: result.success ? undefined : String(result.reason || 'print failed') };
+    await withTimeout(pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)), 5000, null);
+    // let fonts settle, but never wait on them for more than a moment (restaurant network can be slow)
+    await withTimeout(
+      pw.webContents.executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true'),
+      1500,
+      true,
+    );
+    const result = await withTimeout(
+      new Promise((resolve) => {
+        try {
+          pw.webContents.print(
+            {
+              silent: true,
+              printBackground: true,
+              margins: { marginType: 'none' },
+              ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
+              ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
+            },
+            (success, reason) => resolve({ success, reason }),
+          );
+        } catch (e) {
+          resolve({ success: false, reason: String((e && e.message) || e) });
+        }
+      }),
+      7000,
+      { success: false, reason: 'print timeout' },
+    );
+    return { ok: Boolean(result && result.success), error: result && result.success ? undefined : String((result && result.reason) || 'print failed') };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
   } finally {
-    if (!pw.isDestroyed()) pw.destroy();
+    try {
+      if (pw && !pw.isDestroyed()) pw.destroy();
+    } catch {
+      /* ignore */
+    }
   }
 }
 
