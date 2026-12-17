@@ -15,8 +15,25 @@ function withTimeout(p, ms, fallback) {
   return Promise.race([Promise.resolve(p).catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
 }
 
-async function silentPrint(html, opts = {}) {
+async function printDoc(html, opts = {}) {
   let pw = null;
+  const printOnce = (silent) =>
+    new Promise((resolve) => {
+      try {
+        pw.webContents.print(
+          {
+            silent,
+            printBackground: true,
+            margins: { marginType: 'none' },
+            ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
+            ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
+          },
+          (success, reason) => resolve({ success, reason }),
+        );
+      } catch (e) {
+        resolve({ success: false, reason: String((e && e.message) || e) });
+      }
+    });
   try {
     pw = new BrowserWindow({
       show: false,
@@ -26,32 +43,18 @@ async function silentPrint(html, opts = {}) {
     // let fonts settle, but never wait on them for more than a moment (restaurant network can be slow)
     await withTimeout(
       pw.webContents.executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true'),
-      1500,
+      1200,
       true,
     );
-    const result = await withTimeout(
-      new Promise((resolve) => {
-        try {
-          pw.webContents.print(
-            {
-              silent: true,
-              printBackground: true,
-              margins: { marginType: 'none' },
-              ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
-              ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
-            },
-            (success, reason) => resolve({ success, reason }),
-          );
-        } catch (e) {
-          resolve({ success: false, reason: String((e && e.message) || e) });
-        }
-      }),
-      7000,
-      { success: false, reason: 'print timeout' },
-    );
-    return { ok: Boolean(result && result.success), error: result && result.success ? undefined : String((result && result.reason) || 'print failed') };
+    // 1) try silent — straight to the chosen printer, no dialog. Bounded so a stuck printer can't wedge it.
+    let r = await withTimeout(printOnce(true), 7000, { success: false, reason: 'silent-timeout' });
+    if (r.success) return { ok: true, handled: true };
+    // 2) silent couldn't do it (no / wrong printer) → open the system dialog with the receipt already
+    //    rendered, so the user always gets a print instead of nothing. Waits for the user to act.
+    r = await printOnce(false);
+    return { ok: Boolean(r && r.success), error: r && r.success ? undefined : String((r && r.reason) || 'cancelled'), handled: true };
   } catch (err) {
-    return { ok: false, error: String((err && err.message) || err) };
+    return { ok: false, error: String((err && err.message) || err), handled: false };
   } finally {
     try {
       if (pw && !pw.isDestroyed()) pw.destroy();
@@ -63,8 +66,8 @@ async function silentPrint(html, opts = {}) {
 
 ipcMain.handle('max:print', (_e, payload) => {
   const { html, opts } = payload || {};
-  if (typeof html !== 'string' || html.length === 0) return { ok: false, error: 'no content' };
-  return silentPrint(html, opts || {});
+  if (typeof html !== 'string' || html.length === 0) return { ok: false, error: 'no content', handled: false };
+  return printDoc(html, opts || {});
 });
 
 ipcMain.handle('max:printers', async () => {

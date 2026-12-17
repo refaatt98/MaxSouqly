@@ -11,7 +11,7 @@ interface IosHandlers {
 }
 interface DesktopBridge {
   app: string;
-  print(html: string, opts?: { deviceName?: string; copies?: number }): Promise<{ ok: boolean; error?: string }>;
+  print(html: string, opts?: { deviceName?: string; copies?: number }): Promise<{ ok: boolean; error?: string; handled?: boolean }>;
   listPrinters(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
 }
 
@@ -65,28 +65,29 @@ export function listDesktopPrinters(): Promise<DesktopPrinter[]> {
  * Print a finished HTML document silently through the desktop app — on the printer this device chose
  * (or the system default if none chosen). Resolves { ok, error? }; never hangs.
  */
-export function desktopPrintResult(html: string): Promise<{ ok: boolean; error?: string }> {
+export function desktopPrintResult(html: string): Promise<{ ok: boolean; error?: string; handled: boolean }> {
   const d = desktop();
-  if (!d) return Promise.resolve({ ok: false, error: 'not-desktop' });
+  if (!d) return Promise.resolve({ ok: false, error: 'not-desktop', handled: false });
   const deviceName = getDesktopPrinter() || undefined;
   return new Promise((resolve) => {
     let done = false;
-    const finish = (r: { ok: boolean; error?: string }) => {
+    const finish = (r: { ok: boolean; error?: string; handled: boolean }) => {
       if (done) return;
       done = true;
       resolve(r);
     };
-    // never hang: sits above the desktop's own internal timeouts so a slow-but-working print is not
-    // double-printed by the dialog fallback.
-    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), 16000);
+    // Last-resort backstop only: the desktop normally answers quickly (silent) or when the user acts in
+    // the fallback dialog. This fires only if the shell is truly stuck. Kept high so a dialog the cashier
+    // is still using is not treated as a failure and double-printed.
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout', handled: false }), 180000);
     Promise.resolve(d.print(html, deviceName ? { deviceName } : undefined))
       .then((r) => {
         clearTimeout(timer);
-        finish({ ok: Boolean(r && r.ok), error: r && r.error });
+        finish({ ok: Boolean(r && r.ok), error: r && r.error, handled: Boolean(r && r.handled) });
       })
       .catch((e) => {
         clearTimeout(timer);
-        finish({ ok: false, error: String(e) });
+        finish({ ok: false, error: String(e), handled: false });
       });
   });
 }
