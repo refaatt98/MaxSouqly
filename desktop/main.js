@@ -1,104 +1,13 @@
 // MAX Management — desktop shell around the web app.
 // Everything the system needs runs from the site, so updates reach the app on their own.
-const { app, BrowserWindow, Menu, shell, session, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, session } = require('electron');
 const path = require('path');
 
 const APP_URL = 'https://maxsouqly.netlify.app';
 const APP_HOST = new URL(APP_URL).host;
 
-// ---------------------------------------------------------------- silent printing
-// The web app hands a finished HTML document (receipt / kitchen ticket) to the shell,
-// which renders it in a hidden window and prints it straight to the default printer —
-// no dialog, no printer picking. This is what makes "confirm → it just prints" work.
-// Race a promise against a timeout so no single step can wedge the whole print.
-function withTimeout(p, ms, fallback) {
-  return Promise.race([Promise.resolve(p).catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
-}
-
-const MICRONS_PER_PX = 264.5833; // 96 CSS px per inch, 25400 microns per inch
-
-async function printDoc(html, opts = {}) {
-  let pw = null;
-  const printOnce = (silent, pageSize) =>
-    new Promise((resolve) => {
-      try {
-        pw.webContents.print(
-          {
-            silent,
-            printBackground: true,
-            margins: { marginType: 'none' },
-            ...(pageSize ? { pageSize } : {}),
-            ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
-            ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
-          },
-          (success, reason) => resolve({ success, reason }),
-        );
-      } catch (e) {
-        resolve({ success: false, reason: String((e && e.message) || e) });
-      }
-    });
-  try {
-    pw = new BrowserWindow({
-      show: false,
-      width: 320,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-    });
-    await withTimeout(pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)), 5000, null);
-    // let fonts settle, but never wait on them for more than a moment (restaurant network can be slow)
-    await withTimeout(
-      pw.webContents.executeJavaScript('document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true'),
-      1200,
-      true,
-    );
-    // wait for the logo image too, so the measured height includes it
-    await withTimeout(
-      pw.webContents.executeJavaScript(
-        'Promise.all(Array.from(document.images).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => true)',
-      ),
-      2000,
-      true,
-    );
-    // Measure the rendered receipt. Silent printing with CSS 'size: auto' can produce an empty job
-    // (prints "successfully" but nothing comes out of the printer), so we give it an explicit page size.
-    const h = await withTimeout(
-      pw.webContents.executeJavaScript('Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight))'),
-      1500,
-      0,
-    );
-    const pageSize =
-      h && h > 0 ? { width: 80000, height: Math.max(40000, Math.ceil(h * MICRONS_PER_PX) + 4000) } : undefined;
-
-    // 1) try silent — straight to the chosen printer, no dialog. Bounded so a stuck printer can't wedge it.
-    const r = await withTimeout(printOnce(true, pageSize), 8000, { success: false, reason: 'silent-timeout' });
-    if (r.success) return { ok: true, handled: true };
-    // 2) silent couldn't do it (no / wrong printer) → let the web layer show its own print dialog,
-    //    which is the proven path, instead of a dialog parented to this hidden window.
-    return { ok: false, error: String((r && r.reason) || 'print failed'), handled: false };
-  } catch (err) {
-    return { ok: false, error: String((err && err.message) || err), handled: false };
-  } finally {
-    try {
-      if (pw && !pw.isDestroyed()) pw.destroy();
-    } catch {
-      /* ignore */
-    }
-  }
-}
-
-ipcMain.handle('max:print', (_e, payload) => {
-  const { html, opts } = payload || {};
-  if (typeof html !== 'string' || html.length === 0) return { ok: false, error: 'no content', handled: false };
-  return printDoc(html, opts || {});
-});
-
-ipcMain.handle('max:printers', async () => {
-  try {
-    const list = win ? await win.webContents.getPrintersAsync() : [];
-    return list.map((p) => ({ name: p.name, displayName: p.displayName, isDefault: p.isDefault }));
-  } catch {
-    return [];
-  }
-});
+// Printing is handled entirely by the web app through the normal browser print dialog
+// (window.print), so the shell keeps no printing code of its own.
 
 // one window only: opening the app again focuses the running one
 if (!app.requestSingleInstanceLock()) {
