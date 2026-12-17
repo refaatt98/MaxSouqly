@@ -15,9 +15,11 @@ function withTimeout(p, ms, fallback) {
   return Promise.race([Promise.resolve(p).catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
 }
 
+const MICRONS_PER_PX = 264.5833; // 96 CSS px per inch, 25400 microns per inch
+
 async function printDoc(html, opts = {}) {
   let pw = null;
-  const printOnce = (silent) =>
+  const printOnce = (silent, pageSize) =>
     new Promise((resolve) => {
       try {
         pw.webContents.print(
@@ -25,6 +27,7 @@ async function printDoc(html, opts = {}) {
             silent,
             printBackground: true,
             margins: { marginType: 'none' },
+            ...(pageSize ? { pageSize } : {}),
             ...(opts.deviceName ? { deviceName: String(opts.deviceName) } : {}),
             ...(typeof opts.copies === 'number' && opts.copies > 0 ? { copies: Math.min(opts.copies, 5) } : {}),
           },
@@ -37,6 +40,7 @@ async function printDoc(html, opts = {}) {
   try {
     pw = new BrowserWindow({
       show: false,
+      width: 320,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     await withTimeout(pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)), 5000, null);
@@ -46,13 +50,30 @@ async function printDoc(html, opts = {}) {
       1200,
       true,
     );
+    // wait for the logo image too, so the measured height includes it
+    await withTimeout(
+      pw.webContents.executeJavaScript(
+        'Promise.all(Array.from(document.images).map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; }))).then(() => true)',
+      ),
+      2000,
+      true,
+    );
+    // Measure the rendered receipt. Silent printing with CSS 'size: auto' can produce an empty job
+    // (prints "successfully" but nothing comes out of the printer), so we give it an explicit page size.
+    const h = await withTimeout(
+      pw.webContents.executeJavaScript('Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight))'),
+      1500,
+      0,
+    );
+    const pageSize =
+      h && h > 0 ? { width: 80000, height: Math.max(40000, Math.ceil(h * MICRONS_PER_PX) + 4000) } : undefined;
+
     // 1) try silent — straight to the chosen printer, no dialog. Bounded so a stuck printer can't wedge it.
-    let r = await withTimeout(printOnce(true), 7000, { success: false, reason: 'silent-timeout' });
+    const r = await withTimeout(printOnce(true, pageSize), 8000, { success: false, reason: 'silent-timeout' });
     if (r.success) return { ok: true, handled: true };
-    // 2) silent couldn't do it (no / wrong printer) → open the system dialog with the receipt already
-    //    rendered, so the user always gets a print instead of nothing. Waits for the user to act.
-    r = await printOnce(false);
-    return { ok: Boolean(r && r.success), error: r && r.success ? undefined : String((r && r.reason) || 'cancelled'), handled: true };
+    // 2) silent couldn't do it (no / wrong printer) → let the web layer show its own print dialog,
+    //    which is the proven path, instead of a dialog parented to this hidden window.
+    return { ok: false, error: String((r && r.reason) || 'print failed'), handled: false };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err), handled: false };
   } finally {
