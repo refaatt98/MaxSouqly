@@ -4,14 +4,6 @@ import { useI18n } from '@/i18n';
 import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/errors';
 import { printHtml } from '@/lib/print';
-import {
-  isDesktopApp,
-  listDesktopPrinters,
-  getDesktopPrinter,
-  setDesktopPrinter,
-  desktopPrintResult,
-  type DesktopPrinter,
-} from '@/lib/native';
 import { useQuery } from '@/hooks/useQuery';
 import { useLiveRefetch } from '@/hooks/useRealtime';
 import { useToast } from '@/app/providers/ToastProvider';
@@ -109,7 +101,6 @@ export function PrintersTab() {
           onChange={(v) => void update({ print_kitchen_on_send: v }).catch((e: unknown) => toast.error(errorMessage(t, e)))}
         />
       </Card>
-      {isDesktopApp() && <DesktopPrinterCard />}
       <div className="flex justify-end">
         <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEdit('new')}>{t('printers.add')}</Button>
       </div>
@@ -179,90 +170,5 @@ export function PrintersTab() {
         </div>
       </Modal>
     </div>
-  );
-}
-
-/**
- * Desktop app only: pick which installed printer receipts print on, so silent auto-print no longer
- * depends on the Windows "default printer". The choice is kept on this computer (localStorage).
- */
-function DesktopPrinterCard() {
-  const { t } = useI18n();
-  const toast = useToast();
-  const [printers, setPrinters] = useState<DesktopPrinter[]>([]);
-  const [selected, setSelected] = useState<string>(getDesktopPrinter() ?? '');
-  const [loading, setLoading] = useState(true);
-  const [testing, setTesting] = useState(false);
-
-  const load = () => {
-    setLoading(true);
-    void listDesktopPrinters().then((list) => {
-      setPrinters(list);
-      setLoading(false);
-    });
-  };
-  useEffect(load, []);
-
-  const choose = (name: string) => {
-    setSelected(name);
-    setDesktopPrinter(name || null);
-    toast.success(t('printers.savedPrinter'));
-  };
-
-  const testPrint = async () => {
-    setTesting(true);
-    const doc = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
-      @page { size: 80mm auto; margin: 0; }
-      body { margin: 0 auto; padding: 4mm 2mm; width: 72mm; font-family: 'IBM Plex Sans Arabic',Tahoma,sans-serif; color:#000; text-align:center; }
-      .logo { font-size: 30px; font-weight: 800; } .logo span { border-bottom: 3px solid #000; }
-      hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
-      .row { display:flex; justify-content:space-between; font-size:13px; } .big { font-size:18px; font-weight:700; }
-    </style></head><body>
-      <div class="logo"><span>MAX</span></div>
-      <div>${t('printers.testLine')}</div><hr>
-      <div class="row"><span>123</span><span>${t('printers.testLine')}</span></div>
-      <div class="row big"><span>99.00 ₪</span><span>${t('pos.grandTotal')}</span></div>
-      <hr><div>${new Date().toLocaleString('ar')}</div>
-    </body></html>`;
-    const r = await desktopPrintResult(doc);
-    setTesting(false);
-    if (r.ok) toast.success(t('printers.printOk'));
-    else toast.error(t('printers.printFail', { reason: r.error ?? '—' }));
-  };
-
-  return (
-    <Card className="space-y-3 p-4">
-      <div>
-        <p className="flex items-center gap-2 font-medium text-fg">
-          <PrinterIcon className="size-4 text-brand" /> {t('printers.silentTitle')}
-        </p>
-        <p className="mt-1 text-xs text-fg-3">{t('printers.silentHint')}</p>
-      </div>
-      {!loading && printers.length === 0 ? (
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm text-danger">{t('printers.noPrinters')}</p>
-          <Button size="sm" variant="ghost" onClick={load}>{t('printers.refresh')}</Button>
-        </div>
-      ) : (
-        <>
-          <Select
-            label={t('printers.device')}
-            value={selected}
-            onChange={(e) => choose(e.target.value)}
-            options={[
-              { value: '', label: t('printers.systemDefault') },
-              ...printers.map((p) => ({
-                value: p.name,
-                label: p.isDefault ? `${p.displayName || p.name} — ${t('printers.isDefault')}` : p.displayName || p.name,
-              })),
-            ]}
-          />
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={load}>{t('printers.refresh')}</Button>
-            <Button size="sm" variant="primary" loading={testing} onClick={() => void testPrint()}>{t('printers.testSilent')}</Button>
-          </div>
-        </>
-      )}
-    </Card>
   );
 }

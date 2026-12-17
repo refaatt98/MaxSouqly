@@ -4,7 +4,7 @@ import type { OrderFull, OrderType, PaymentMethod, Settings, ShiftReport } from 
 
 // Printing via a hidden iframe + window.print() (no library).
 
-import { nativePrint, isDesktopApp, desktopPrintResult } from './native';
+import { nativePrint } from './native';
 
 function escapeHtml(s: string | number | null | undefined): string {
   return String(s ?? '')
@@ -20,19 +20,10 @@ const FONT_LINK =
 export function printHtml(body: string, css: string, lang = 'ar', title = 'MAX'): Promise<void> {
   const doc = `<!doctype html><html lang="${lang}" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title>${FONT_LINK}<style>${css}</style></head><body>${body}</body></html>`;
 
-  // Desktop app (Electron): print silently to the chosen printer — no dialog. If silent can't run,
-  // the desktop shell itself opens the print dialog with the receipt ready (handled = true), so there
-  // is nothing to fall back to here. Only fall back to our own dialog if the shell didn't handle it.
-  if (isDesktopApp()) {
-    return desktopPrintResult(doc).then((r) => {
-      if (!r.ok && !r.handled) return iframePrint(doc);
-    });
-  }
-
   // Phone app: the app opens the system print sheet with this document.
   if (nativePrint(doc, title)) return Promise.resolve();
 
-  // Plain browser: hidden iframe + window.print().
+  // Browser and the desktop app: hidden iframe + window.print() (the normal print dialog).
   return iframePrint(doc);
 }
 
