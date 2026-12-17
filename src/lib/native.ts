@@ -29,10 +29,71 @@ export function isDesktopApp(): boolean {
   return Boolean(desktop());
 }
 
+export interface DesktopPrinter {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
+
+// Which printer the desktop app prints receipts on. Chosen by this device (the cashier's computer)
+// and kept on it, so silent print no longer depends on which printer Windows calls "default".
+const PRINTER_KEY = 'max.desktop.printer';
+export function getDesktopPrinter(): string | null {
+  try {
+    return localStorage.getItem(PRINTER_KEY);
+  } catch {
+    return null;
+  }
+}
+export function setDesktopPrinter(name: string | null): void {
+  try {
+    if (name) localStorage.setItem(PRINTER_KEY, name);
+    else localStorage.removeItem(PRINTER_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+export function listDesktopPrinters(): Promise<DesktopPrinter[]> {
+  const d = desktop();
+  if (!d) return Promise.resolve([]);
+  return Promise.resolve(d.listPrinters())
+    .then((l) => (Array.isArray(l) ? l : []))
+    .catch(() => []);
+}
+
 /**
- * Print a finished HTML document silently through the desktop app (no dialog, default printer).
- * Resolves true if the desktop printed it, false if there is no desktop bridge or the print failed
- * (so the caller can fall back to the normal dialog).
+ * Print a finished HTML document silently through the desktop app — on the printer this device chose
+ * (or the system default if none chosen). Resolves { ok, error? }; never hangs.
+ */
+export function desktopPrintResult(html: string): Promise<{ ok: boolean; error?: string }> {
+  const d = desktop();
+  if (!d) return Promise.resolve({ ok: false, error: 'not-desktop' });
+  const deviceName = getDesktopPrinter() || undefined;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r: { ok: boolean; error?: string }) => {
+      if (done) return;
+      done = true;
+      resolve(r);
+    };
+    // never hang: sits above the desktop's own internal timeouts so a slow-but-working print is not
+    // double-printed by the dialog fallback.
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), 16000);
+    Promise.resolve(d.print(html, deviceName ? { deviceName } : undefined))
+      .then((r) => {
+        clearTimeout(timer);
+        finish({ ok: Boolean(r && r.ok), error: r && r.error });
+      })
+      .catch((e) => {
+        clearTimeout(timer);
+        finish({ ok: false, error: String(e) });
+      });
+  });
+}
+
+/**
+ * Print a finished HTML document silently through the desktop app. Resolves true if printed,
+ * false if there is no desktop bridge or the print failed (so the caller can fall back to the dialog).
  */
 export function desktopPrint(html: string): Promise<boolean> {
   const d = desktop();
@@ -44,11 +105,8 @@ export function desktopPrint(html: string): Promise<boolean> {
       done = true;
       resolve(v);
     };
-    // never hang: if the desktop doesn't answer at all, fall back to the dialog. This sits above the
-    // desktop's own internal timeouts (~13.5s worst case) so a slow-but-working silent print is not
-    // double-printed by the fallback.
     const timer = setTimeout(() => finish(false), 16000);
-    Promise.resolve(d.print(html))
+    Promise.resolve(d.print(html, getDesktopPrinter() ? { deviceName: getDesktopPrinter() as string } : undefined))
       .then((r) => {
         clearTimeout(timer);
         finish(Boolean(r && r.ok));
