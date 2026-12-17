@@ -139,7 +139,7 @@ export function optionNames(v: unknown): string[] {
 const RECEIPT_CSS = `
 @page { size: 80mm auto; margin: 0; }
 * { box-sizing: border-box; }
-body { margin: 0 auto; padding: 3mm 2mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; font-size: 12px; line-height: 1.45; }
+body { margin: 0 auto; padding: 3mm 6mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; font-size: 12px; line-height: 1.45; }
 .c { text-align: center; }
 .logo { font-size: 30px; font-weight: 800; letter-spacing: 1px; }
 .logo span { color: #000; border-bottom: 3px solid #000; }
@@ -220,7 +220,7 @@ export function printReceipt(r: ReceiptData, ctx: Parameters<typeof receiptHtml>
 // ---------------------------------------------------------- kitchen ticket
 const KITCHEN_CSS = `
 @page { size: 80mm auto; margin: 0; }
-body { margin: 0 auto; padding: 3mm 2mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; }
+body { margin: 0 auto; padding: 3mm 6mm 8mm; width: 72mm; font-family: 'IBM Plex Sans Arabic','Heebo',Tahoma,sans-serif; color:#000; }
 .num { font-size: 34px; font-weight: 800; text-align: center; }
 .meta { font-size: 16px; font-weight: 700; text-align: center; }
 .time { font-size: 13px; text-align: center; }

@@ -81,8 +81,8 @@ export function PrintersTab() {
 
   const testPrint = (p: Printer) =>
     void printHtml(
-      `<div style="text-align:center;font-size:22px;font-weight:800">MAX</div><hr><div style="text-align:center;font-size:18px">${p.name}</div><div style="text-align:center">${t('printers.testLine')}</div><div style="text-align:center">${new Date().toLocaleString()}</div>`,
-      `@page { size: ${p.paper_width}mm auto; margin: 0; } body { margin: 0 auto; padding: 3mm 2mm; width: calc(${p.paper_width}mm - 8mm); font-family: sans-serif; }`,
+      `<div style="text-align:center;font-size:22px;font-weight:800">MAX</div><hr><div style="text-align:center;font-size:18px">${p.name}</div><div style="text-align:center">${t('printers.testLine')}</div><div style="text-align:center">${new Date().toLocaleString()}</div><div style="display:flex;justify-content:space-between;border-top:1px dashed #000;margin-top:6px;padding-top:4px"><span>&#9664; &#1581;&#1575;&#1601;&#1577;</span><span>&#1581;&#1575;&#1601;&#1577; &#9654;</span></div>`,
+      `@page { size: ${p.paper_width}mm auto; margin: 0; } body { margin: 0 auto; padding: 3mm 6mm; width: calc(${p.paper_width}mm - 8mm); font-family: sans-serif; }`,
       lang,
     );
 
